@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.28.46 (agent-office, blank pane and frozen terminal; context use per session)
+
+- Fix: with many agents the pane went blank and the terminal froze (engine at 100% CPU). Two causes: every tool call of every agent rewrote the whole shared agent list, and concurrent writes conflicted; and `strWidth` ran `Intl.Segmenter` on every string (~800 ms per map draw with 40 agents, asked 6 times a second). The list now lives in memory with a grouped save, draws are spaced by their own cost, and plain text skips the segmenter.
+- Fix: a draw that fails or times out shows a message and retries, never a blank pane.
+- Fix: agents resumed by a message, or missed by the hooks, are listed (`$.agent.list()`, at most every 3 s); lost stops are closed.
+- Fix: plan limits (5h, week) never showed: the engine answers `rateLimits: [{ kind, percentUsed, resetsAt }]`.
+- New: context use of each session (`ctx N%`), warning above 50%, critical above 75%, in the header, cards, tree, detail and status line. Display only.
+
 ## 0.28.45 (agent-office, main session card shows its tool)
 
 - Fix: the Orquestrador card in the compact views showed `executando` only. `renderCompact` now receives `sessionTool` from the pane, so the main session tool in use and recent tools appear.

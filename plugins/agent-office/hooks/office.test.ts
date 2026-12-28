@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { parseSub, isRunning, frameFor, nextDelay, FRAME_MS, TICK_MS, paneWidth, drawSig } from './office'
+import { parseSub, isRunning, frameFor, nextDelay, FRAME_MS, TICK_MS, paneWidth, drawGap } from './office'
 import type { AgentLike } from './office'
 import { SPIN_FRAME_MS, REDUCED_FRAME_MS } from './motion'
 
@@ -49,10 +49,7 @@ test('parseSub: status and reset', () => {
   expect(parseSub('reset')).toBe('reset')
 })
 
-test('drawSig: equal for the same frame/second/data, different when any changes', () => {
-  const a = [{ id: 'a', description: 'd', status: 'working' as const, startedAt: 0 }]
-  const t = 6 * FRAME_MS // início exato de um quadro (FRAME_MS = 167 desde T-014)
-  expect(drawSig(a, t)).toBe(drawSig(a, t + 1))
-  expect(drawSig(a, t)).not.toBe(drawSig(a, t + FRAME_MS))
-  expect(drawSig(a, t)).not.toBe(drawSig([{ ...a[0]!, status: 'done' as const }], t))
+test('drawGap: the asked interval, stretched by a slow draw', () => {
+  expect(drawGap(167, 10)).toBe(167)
+  expect(drawGap(167, 500)).toBe(2000)
 })

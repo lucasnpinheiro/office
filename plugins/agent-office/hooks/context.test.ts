@@ -1,0 +1,81 @@
+import { test, expect } from 'claude-code/testing'
+import { ctxLevel, ctxPct, ctxText, ctxTokensOf, ctxWarnings } from './context'
+import { syncAgents } from './sync'
+import { limitsRawOf, usageLimits } from './run-model'
+import { renderCompact, statusText, detectCaps } from './compact'
+import { lineText, lineWidth, strWidth, takeWidth } from './monitor'
+import { slim, SAVED_STEPS } from './office'
+
+test('context levels: warning only above 50, critical only above 75', () => {
+  expect([50, 51, 75, 76, 100].map(ctxLevel)).toEqual(['ok', 'warn', 'warn', 'crit', 'crit'])
+  expect([ctxText(40), ctxText(60)]).toEqual(['ctx 40%', '▲ ctx 60%'])
+})
+test('context percent is never invented', () => {
+  expect(ctxPct(100, 200)).toBe(50)
+  expect(ctxPct(undefined, 200)).toBe(undefined)
+  expect(ctxPct(100, 0)).toBe(undefined)
+  expect(ctxTokensOf({ usage: { input_tokens: 1, cache_creation_input_tokens: 2, cache_read_input_tokens: 3, output_tokens: 9 } })).toBe(6)
+  expect(ctxTokensOf({ usage: null })).toBe(undefined)
+})
+test('warnings: critical first, highest first', () => {
+  expect(ctxWarnings([{ name: 'a', pct: 55 }, { name: 'b', pct: 80 }, { name: 'c', pct: 90 }, { name: 'd' }, { name: 'e', pct: 10 }]).map(x => x.text))
+    .toEqual(['▲ Contexto crítico (>75%): c 90% · b 80%', '▲ Contexto alto (>50%): a 55%'])
+})
+
+const now = 10_000_000
+const agent = (o: object = {}): any => ({ id: 't1', agentId: 'a1', description: 'X', status: 'working', active: true, startedAt: now - 120_000, seenAt: now, ...o })
+const fact = (o: object = {}): any => ({ id: 'a1', description: 'X', type: 'padrao', status: 'running', startTime: now - 120_000, ...o })
+test('sync: nothing to correct gives the same list back', () => {
+  const l = [agent()]
+  expect(syncAgents(l, [fact()], now)).toBe(l)
+})
+test('sync: a resumed agent runs again, an ended one stops, a lost one stops', () => {
+  expect(syncAgents([agent({ status: 'done', endedAt: now - 90_000 })], [fact()], now)[0]).toMatchObject({ status: 'working', endedAt: undefined })
+  expect(syncAgents([agent()], [fact({ status: 'completed' })], now)[0]).toMatchObject({ status: 'done', endedAt: now })
+  expect(syncAgents([agent()], [fact({ status: 'failed' })], now)[0]!.status).toBe('error')
+  expect(syncAgents([agent({ seenAt: now - 61_000 })], [], now)[0]!.status).toBe('done')
+  expect(syncAgents([agent()], [], now)[0]!.status).toBe('working')
+})
+test('sync: an agent never seen is added before its children, masked; a spawn still resolving is not doubled', () => {
+  const out = syncAgents([agent({ startedAt: now - 50_000, parentAgentId: 'p' })], [fact(), fact({ id: 'p', description: 'pai token=abc123', startTime: now - 90_000 })], now)
+  expect(out.map(a => a.agentId)).toEqual(['p', 'a1'])
+  expect(out[0]!.description.includes('abc123')).toBe(false)
+  expect(syncAgents([agent({ agentId: undefined })], [fact()], now).length).toBe(1)
+})
+
+test('plan limits: the shape the engine really answers', () => {
+  const raw = limitsRawOf({ rateLimits: [{ kind: 'five_hour', percentUsed: 62.4, resetsAt: new Date(now + 3_600_000).toISOString() }, { kind: 'seven_day', percentUsed: 10 }] })
+  expect(usageLimits(raw, now)).toEqual(['5h 62% · reinicia em 1h', 'Semana 10%'])
+  expect(limitsRawOf({ rateLimits: [] })).toBe(undefined)
+})
+
+const caps = detectCaps({ TERM: 'xterm-256color', LANG: 'pt_BR.UTF-8' }, { isTTY: true })
+const list = [agent({ description: 'IMPL-1', ctxTokens: 160_000, ctxWindow: 200_000 }), agent({ id: 't2', agentId: 'a2', description: 'IMPL-2', ctxTokens: 40_000, ctxWindow: 200_000 })]
+const draw = (mode: string, width: number, maxLines?: number) => renderCompact(list, now, { width, caps, mode, query: '', expanded: new Set(), maxCardRows: 4, maxLines, sessionTool: { ctx: 62 } } as any)
+test('every tab and width shows the warnings and stays inside the pane', () => {
+  for (const mode of ['map', 'tree', 'grouped', 'cards', 'waterfall', 'cost', 'tools']) for (const w of [34, 60, 80, 140]) {
+    const out = draw(mode, w), txt = out.map(lineText).join('\n')
+    expect(txt).toContain('▲ Contexto crítico')
+    expect(txt).toContain('▲ Contexto alto')
+    expect(Math.max(...out.map(lineWidth)) <= w).toBe(true)
+  }
+})
+test('each card and row carries its own percent; the status line the highest one', () => {
+  for (const mode of ['map', 'cards', 'tree']) {
+    const txt = draw(mode, 100).map(lineText).join('\n')
+    expect(txt).toContain('▲ ctx 80%')
+    expect(txt).toContain('ctx 20%')
+  }
+  expect(draw('map', 100).map(lineText).join('\n')).toContain('▲ ctx 62%')
+  expect(statusText(list, now, false, 62)).toContain('▲ ctx 80%')
+  expect(statusText([], now, false, 30).includes('ctx')).toBe(false)
+})
+test('width fast paths agree with the segmenter', () => {
+  for (const [s, w] of [['abc', 3], ['│ ━━ ⎇ é', 8], ['🧭 a', 4], ['⚙️', 2], ['日本', 4], ['e\u0301', 1]] as const) expect([s, strWidth(s)]).toEqual([s, w])
+  expect(takeWidth('abcdef', 3)).toBe('abc')
+})
+test('slim: a saved list keeps the last steps and counts the rest', () => {
+  const steps = Array.from({ length: 50 }, (_, i) => ({ id: `${i}`, tool: 'Bash', label: '', startedAt: i }))
+  const [a] = slim([agent({ steps })])
+  expect([a!.steps!.length, a!.droppedSteps, a!.steps![0]!.id]).toEqual([SAVED_STEPS, 30, '30'])
+})

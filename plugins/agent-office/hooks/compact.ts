@@ -3,9 +3,10 @@
 // Terminal and app share this state model; only the drawing of the Lines differs.
 import { buildGraph, progressOf, overallProgress, etaOf, durationOf, elapsedOf, maxDepthOf, fmtMMSS, fmtHMS, fmtDur, uniqueNames, clipName,
   truncRunes, lineWidth, strWidth, takeWidth, padWidth, charWidth, isOpenNode, STATE_COLOR, WORKTREE_COLOR, MAX_DEPTH, isQuotaError, hiddenIds, dismissKey } from './monitor'
-import type { Node, State, Seg, Line, Graph } from './monitor'
+import type { Node, State, Seg, Line, Graph, ToolNote } from './monitor'
 import type { AgentLike } from './office'
 import { spinnerGlyph } from './motion'
+import { ctxLevel, ctxText, ctxWarnings } from './context'
 import { maskText } from './mask'
 import { nodeView, stateColor, keyOf, labelOf, bindable, noColorSet, truthy, VIEW_TABS } from './vocabulary'
 import { CAPABILITIES } from './capabilities'
@@ -128,12 +129,18 @@ function metric(n: Node): string {
   return n.state === 'running' ? 'exec' : n.state === 'failed' ? 'falha' : n.state === 'attention' ? 'atenção' : '—'
 }
 
-export function statusText(agents: AgentLike[], now: number, ascii = false): string {
-  const g = buildGraph(agents, now)
+const CTX_COLOR = { ok: undefined, warn: STATE_COLOR.attention, crit: STATE_COLOR.failed } as const
+// Open sessions with a known context use: the main one and every agent still working.
+export const ctxItems = (g: Graph): { name: string; pct?: number }[] => [{ name: 'main', pct: g.root.ctx }, ...[...g.nodes.values()].filter(n => n.kind === 'agent' && isOpenNode(n)).map(n => ({ name: n.name, pct: n.ctx }))]
+const ctxLines = (g: Graph, c: Caps, w: number): Line[] => ctxWarnings(ctxItems(g)).map(x => clipOf(c)([seg(c, x.text, CTX_COLOR[x.level], { bold: x.level === 'crit' })], w))
+
+export function statusText(agents: AgentLike[], now: number, ascii = false, sessionCtx?: number): string {
+  const g = buildGraph(agents, now, undefined, { ctx: sessionCtx })
+  const top = Math.max(0, ...ctxItems(g).map(x => x.pct ?? 0))
   const active = [...g.nodes.values()].filter(n => n.kind === 'agent' && isOpenNode(n))
   const p = overallProgress(g)
   const chip = active.length ? ` · @ ${truncRunes(active[active.length - 1]!.name, 20)}` : ''
-  const t = `${nodeView('running', { ascii, color: true }).glyph} ${active.length} ativos · ${p === undefined ? '—' : Math.round(p * 100) + '%'}${chip}`
+  const t = `${nodeView('running', { ascii, color: true }).glyph} ${active.length} ativos · ${p === undefined ? '—' : Math.round(p * 100) + '%'}${ctxLevel(top) === 'ok' ? '' : ` · ${ctxText(top)}`}${chip}`
   return ascii ? asciiText(t) : t
 }
 
@@ -210,6 +217,7 @@ function header(g: Graph, agents: AgentLike[], now: number, v: CView): Line[] {
   const counts: Line = [seg(c, full ? fmtHMS(agents.length ? elapsedOf(g, now) : 0) : fmtMMSS(agents.length ? elapsedOf(g, now) : 0), DIM), dot,
     seg(c, `${act} rodando`, STATE_COLOR.running), dot, seg(c, `${ok} ${ok === 1 ? 'concluído' : 'concluídos'}`, STATE_COLOR.done), dot,
     seg(c, `${bad} ${bad === 1 ? 'falha' : 'falhas'}`, bad ? STATE_COLOR.failed : DIM),
+    ...(g.root.ctx === undefined ? [] : [dot, seg(c, `contexto ${g.root.ctx}%`, CTX_COLOR[ctxLevel(g.root.ctx)] ?? DIM)]),
     ...(full ? [seg(c, `${v.sessionUsd === undefined ? '' : ` · tokens ${tokTxt}`} · ${eta === undefined ? 'ETA calculando' : 'ETA ' + fmtHMS(eta)}`, DIM)] : [])]
   // one segment per agent (state colour); more agents than fit share the row in equal slices of the same order
   const H = c.ascii ? '=' : '━'
@@ -223,8 +231,8 @@ function header(g: Graph, agents: AgentLike[], now: number, v: CView): Line[] {
   // sem agente não há progresso a mostrar: a barra de segmentos só existe quando há agentes (AC-020)
   const lim = usageLimits(v.limits, now)
   // short pane (bottom panel of a 24-row terminal): one title+counts line, no bar, so a card gets the rows
-  if (v.maxLines !== undefined && v.maxLines <= 12) return [spread([left[0]!, ...dot ? [dot] : [], ...counts], right, w)]
-  return [spread(left, right, w), fit(counts, w), ...(lim.length ? [fit([seg(c, lim.join(' · '), DIM)], w)] : []), ...(ns.length ? [bar] : [])]
+  if (v.maxLines !== undefined && v.maxLines <= 12) return [spread([left[0]!, ...dot ? [dot] : [], ...counts], right, w), ...ctxLines(g, c, w)]
+  return [spread(left, right, w), fit(counts, w), ...(lim.length ? [fit(lim.flatMap((t, i) => [...(i ? [dot] : []), seg(c, t, CTX_COLOR[ctxLevel(Number(/(\d+)%/.exec(t)?.[1] ?? 0))] ?? DIM)]), w)] : []), ...ctxLines(g, c, w), ...(ns.length ? [bar] : [])]
 }
 
 // View tabs of the video (VIEW_TABS, 8 always; Workflow dimmed while no run exists): a click picks the mode.
@@ -296,15 +304,16 @@ function treeLines(g: Graph, nm: Map<string, string>, keep: Set<string>, now: nu
   const row = (n: Node, prefix: string, label?: { name: string; extra?: string }): Line => {
     const name = label?.name ?? nm.get(n.id) ?? n.name
     const right = n.kind === 'task' ? metric(n) : `${label?.extra ?? metric(n)}  ${fmtMMSS(durationOf(n, now))}`
+    const ctx: Line = n.ctx === undefined || n.kind === 'task' ? [] : [seg(c, `${ctxText(n.ctx)}  `, CTX_COLOR[ctxLevel(n.ctx)] ?? DIM)]
     const left: Line = [seg(c, prefix, DIM), seg(c, glyph(c, n.state, v.frame) + ' ', stateColor(n.state), { node: n.kind === 'agent' ? n.id : undefined }),
       seg(c, name, undefined, { bold: n.kind === 'agent', node: n.kind === 'agent' ? n.id : undefined })]
     const meta = lvl === 'full' && n.kind === 'agent' ? [n.persona, n.model, n.effort].filter(Boolean).join('·') : ''
-    const room = v.width - strWidth(right) - 2
+    const room = v.width - strWidth(right) - lineWidth(ctx) - 2
     const l2 = fit(left, Math.max(8, room))
     const mid = meta && lineWidth(l2) + strWidth(meta) + 2 < room ? [...sp(1), seg(c, meta, DIM)] : []
     // `agora` (ferramenta em curso): o que encolhe primeiro; nome, métrica e tempo ficam (AC-044)
     const agora = n.kind === 'agent' && n.state === 'running' && n.tool ? fitAgora(n.tool, room - lineWidth(l2) - lineWidth(mid) - 3) : ''
-    return spread([...l2, ...mid, ...(agora ? [seg(c, '  ' + agora, DIM)] : [])], [seg(c, right, DIM)], v.width)
+    return spread([...l2, ...mid, ...(agora ? [seg(c, '  ' + agora, DIM)] : [])], [...ctx, seg(c, right, DIM)], v.width)
   }
   const walk = (n: Node, prefix: string) => {
     const kids = sortNodes(n.children.filter(k => keep.has(k.id)), v.sort)
@@ -571,7 +580,7 @@ function card(n: Node, nm: Map<string, string>, c: Caps, now: number, frame: num
     return [split([...wf, seg(c, head, WORKTREE_COLOR)], role, true), body(clip([seg(c, wtTxt.slice(head.length), WORKTREE_COLOR)], inner))]
   })()
   if (tag.short) {
-    const shortMeta = `${n.state === 'done' ? 'concluído' : n.state === 'pending' ? 'na fila' : n.state === 'failed' ? (n.error ?? 'falha') : n.state === 'attention' ? (n.error ?? 'sem atividade') : 'executando'} · ${n.start === undefined || n.state === 'pending' ? '--:--' : fmtMMSS(durationOf(n, now))}`
+    const shortMeta = `${n.state === 'done' ? 'concluído' : n.state === 'pending' ? 'na fila' : n.state === 'failed' ? (n.error ?? 'falha') : n.state === 'attention' ? (n.error ?? 'sem atividade') : 'executando'}${n.ctx === undefined ? '' : ` · ${ctxText(n.ctx)}`} · ${n.start === undefined || n.state === 'pending' ? '--:--' : fmtMMSS(durationOf(n, now))}`
     const g1 = n.state === 'done' ? [] : [seg(c, glyph(c, n.state, frame) + ' ', col_, { node: id })]
     const pl = c.ascii ? asciiText(PILL[n.state] ?? '') : PILL[n.state] ?? ''
     const chipTxt = [ch.model, ch.effort].filter(Boolean).join(c.ascii ? ' - ' : ' · ')
@@ -594,7 +603,14 @@ function card(n: Node, nm: Map<string, string>, c: Caps, now: number, frame: num
         ...(t2 ? [body(clip([seg(c, t2, undefined, { bold: true, node: id })], inner))] : []),
       ]
     })(),
-    ...chipRows.map(t => body(clip([seg(c, t, DIM, { node: id })], inner))),
+    ...chipRows.slice(0, -1).map(t => body(clip([seg(c, t, DIM, { node: id })], inner))),
+    // context use closes the last chip row, or takes a row of its own when it does not fit
+    ...(() => {
+      const last = chipRows[chipRows.length - 1] ?? '', row = (l: Seg[]) => body(clip(l, inner))
+      if (n.ctx === undefined) return last ? [row([seg(c, last, DIM, { node: id })])] : []
+      const x = seg(c, ctxText(n.ctx), CTX_COLOR[ctxLevel(n.ctx)] ?? DIM, { node: id })
+      return strWidth(last) + strWidth(x.t) + 1 <= inner ? [split([seg(c, last, DIM, { node: id })], [x])] : [row([seg(c, last, DIM, { node: id })]), row([x])]
+    })(),
     ...flowRows,
     body(bar),
     split([status], [seg(c, meta, DIM)], true),
@@ -817,7 +833,7 @@ export function renderCompact(agents: AgentLike[], now: number, v0: CView): Line
     // abaixo de 36 colunas só a lista: falha e decisão primeiro, depois as linhas da árvore
     const nm0 = names(g), keep0 = keepOf(g, now, v)
     if (agents.length === 0) return [fit([seg(v.caps, 'Aguardando agentes…', DIM)], w)]
-    const list = [...pinnedLines(g, nm0, keep0, v), ...treeLines(g, nm0, keep0, now, { ...v, mode: 'tree' })]
+    const list = [...ctxLines(g, v.caps, w), ...pinnedLines(g, nm0, keep0, v), ...treeLines(g, nm0, keep0, now, { ...v, mode: 'tree' })]
     return list.map(l => (v.caps.ascii ? asciiLine(fit(l, w)) : fit(l, w)))
   }
   const nm = names(g)

@@ -56,15 +56,29 @@ export function charWidth(cp: number): number {
 // ZWJ, a flag pair or a base + VS16 (U+FE0F, emoji presentation) is one glyph two cells wide.
 const SEG: { segment: (s: string) => Iterable<{ segment: string }> } | undefined =
   typeof Intl !== 'undefined' && (Intl as any).Segmenter ? new (Intl as any).Segmenter(undefined, { granularity: 'grapheme' }) : undefined
-const graphemes = (s: string): string[] => (SEG ? [...SEG.segment(s)].map(x => x.segment) : [...s])
+// Latin text, punctuation, arrows and box drawing never join into clusters: no segmenter for them (it costs ~100 µs a call,
+// and one draw measures thousands of strings).
+const PLAIN = /^[\x20-\u02ff\u2010-\u2027\u2030-\u20cf\u2100-\u2bff]*$/
+const ASCII = /^[\x20-\x7e]*$/
+const graphemes = (s: string): string[] => (SEG && !PLAIN.test(s) ? [...SEG.segment(s)].map(x => x.segment) : [...s])
 function clusterWidth(g: string): number {
   const cps = [...g].map(c => c.codePointAt(0)!)
   if (cps.length > 1 && (cps.includes(0x200d) || cps.includes(0xfe0f) || cps.every(c => c >= 0x1f1e6 && c <= 0x1f1ff))) return 2
   return cps.reduce((n, c) => n + charWidth(c), 0)
 }
-export const strWidth = (s: string): number => graphemes(s).reduce((n, g) => n + clusterWidth(g), 0)
+const widths = new Map<string, number>() // the same labels are measured on every draw; emptied when full
+export function strWidth(s: string): number {
+  if (ASCII.test(s)) return s.length
+  let w = widths.get(s)
+  if (w === undefined) {
+    if (widths.size >= 5000) widths.clear()
+    widths.set(s, w = graphemes(s).reduce((n, g) => n + clusterWidth(g), 0))
+  }
+  return w
+}
 // Longest prefix of `s` that fits in `w` cells (a wide glyph that would straddle the edge is left out).
 export function takeWidth(s: string, w: number): string {
+  if (ASCII.test(s)) return s.slice(0, Math.max(0, w))
   let out = '', used = 0
   for (const g of graphemes(s)) { const cw = clusterWidth(g); if (used + cw > w) break; out += g; used += cw }
   return out

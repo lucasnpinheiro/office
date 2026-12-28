@@ -7,6 +7,7 @@ import { buildRunModel, RUN_STATE } from './run-model'
 import type { RunModel, RunNode, RunState } from './run-model'
 import { CAPABILITIES } from './capabilities'
 import { chips } from './persona'
+import { ctxText } from './context'
 import { nodeView } from './vocabulary'
 import { names, keepOf } from './compact'
 import { gitLabel } from './git'
@@ -45,7 +46,7 @@ const cardOf = (n: Node, nm: Map<string, string>, now: number, r?: RunNode): App
   return {
     id: n.id, title: nm.get(n.id) ?? n.name, state: n.state, runState, stalled: runState === 'stalled', tone: TONE[n.state],
     glyph: n.state === 'running' ? '●' : nodeView(n.state, { ascii: false, color: true }).glyph,
-    chips: [ch.persona, ch.model, ch.effort].filter((x): x is string => !!x),
+    chips: [ch.persona, ch.model, ch.effort, n.ctx === undefined ? undefined : ctxText(n.ctx)].filter((x): x is string => !!x),
     pct, pctText: pct === undefined ? 'exec' : `${Math.round(pct * 100)}%`,
     time: n.start === undefined || n.state === 'pending' ? '--:--' : fmtMMSS(durationOf(n, now)),
     status: n.state === 'failed' || n.state === 'attention' ? n.error : n.tool,
@@ -64,8 +65,8 @@ export function appCards(agents: AgentRecord[], now: number, o: { query?: string
 // Org chart for the app surfaces: the session card on top, each agent under its parent. Same Graph as the terminal map.
 export const MAP_MAX_DEPTH = 10 // visible sublevels under the root (root = 0); the model and the detail still reach everything
 export type AppMapNode = { card: AppCard; children: AppMapNode[]; hidden?: number } // hidden: descendants not drawn at the depth cap ("+N ocultos")
-export function appMap(agents: AgentRecord[], now: number, o: { query?: string; filter?: 'all' | 'failed'; git?: GitInfo; model?: RunModel; dismissed?: Set<string> }): AppMapNode {
-  const g = buildGraph(agents, now, o.git)
+export function appMap(agents: AgentRecord[], now: number, o: { query?: string; filter?: 'all' | 'failed'; git?: GitInfo; model?: RunModel; dismissed?: Set<string>; ctx?: number }): AppMapNode {
+  const g = buildGraph(agents, now, o.git, { ctx: o.ctx })
   const nm = names(g), keep = keepOf(g, now, { query: o.query ?? '', filter: o.filter, dismissed: o.dismissed }), by = runsOf(agents, now, o.model)
   const kidsOf = (n: Node) => n.children.filter(k => k.kind === 'agent' && keep.has(k.id))
   const count = (n: Node): number => kidsOf(n).reduce((a, k) => a + 1 + count(k), 0)
