@@ -50,6 +50,14 @@ test('sync: ended with a background shell left behind is over; with a child at w
   expect(syncAgents(over, [left, fact({ id: 'k', parentId: 'a1' })], now)[0]!.status).toBe('working')
   expect(syncAgents([], [left, fact({ id: 'k', parentId: 'a1', status: 'idle', taskStatus: 'completed' })], now)).toEqual([])
 })
+test('sync: a launch that never became an agent leaves the list after a minute; a young one and a workflow one stay', () => {
+  const ghost = agent({ id: 'call-1', agentId: undefined, active: false, startedAt: now - 61_000, seenAt: now - 61_000 })
+  expect(syncAgents([ghost, agent()], [fact()], now).map(a => a.id)).toEqual(['t1'])
+  const young = [{ ...ghost, startedAt: now - 5000, seenAt: now - 5000 }]
+  expect(syncAgents(young, [], now)).toBe(young)
+  const wf = [{ ...ghost, workflow: { runId: 'r', agentIndex: 0 } }]
+  expect(syncAgents(wf, [], now)).toBe(wf)
+})
 test('dropGone: ended agents leave the list 30 s later, a parent stays while a child is on screen', () => {
   const end = { status: 'done', endedAt: now - 31_000 }
   expect(dropGone([agent(end), agent({ id: 't2', agentId: 'a2' })], now).map(a => a.id)).toEqual(['t2'])
