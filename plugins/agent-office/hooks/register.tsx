@@ -219,8 +219,9 @@ async function dropEnded($: EngineInterface): Promise<void> {
   const list = await agentsOf($)
   if (!list.some(a => a.status !== 'working')) return
   const dismissed = new Set((await read($, dismissedAt)) as string[])
+  const open: string = await read($, selectedAt)
   let gone: OfficeAgent[] = []
-  await patchAgents($, l => { const keep = dropGone(l, Date.now(), dismissed); if (keep !== l) gone = l.filter(a => !keep.includes(a)); return keep })
+  await patchAgents($, l => { const keep = dropGone(l, Date.now(), dismissed, open); if (keep !== l) gone = l.filter(a => !keep.includes(a)); return keep })
   const tokens = gone.reduce((n, a) => n + (a.usage?.tokens ?? 0), 0)
   if (tokens) await update($, sessionTokensAt, cur => (cur ?? 0) + tokens)
 }
@@ -421,6 +422,7 @@ async function dispatch($: EngineInterface, a: string) {
   if (r.close) return closeOffice($)
   if (r.state.selected !== ui.selected || r.state.mode !== ui.mode || r.state.view !== ui.view) await update($, scrollAt, () => 0) // opening or leaving a detail, or changing tab, starts at the top
   await writeUi($, r.state)
+  if (r.state.selected !== ui.selected) bg(dropEnded($)) // the detail just left may be of an ended agent
   redrawNow($)
   if (a === 'view' || r.state.view !== ui.view) bg(resizeIfNeeded($)) // map and compact want different pane sizes (g on Mapa changes the view too)
   if (!r.state.searching) bg($.ui.focus({ requestId: PANE, key: 'hk-first' }))

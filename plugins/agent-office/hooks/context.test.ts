@@ -55,6 +55,8 @@ test('dropGone: ended agents leave the list 30 s later, a parent stays while a c
   expect(dropGone([agent(end), agent({ id: 't2', agentId: 'a2' })], now).map(a => a.id)).toEqual(['t2'])
   const tree = [agent(end), agent({ id: 't2', agentId: 'a2', parentAgentId: 'a1' })]
   expect(dropGone(tree, now)).toBe(tree)
+  const read = [agent(end)]
+  expect(dropGone(read, now, undefined, 't1')).toBe(read) // its detail is open
   const fresh = [agent({ status: 'done', endedAt: now - 1000 })]
   expect(dropGone(fresh, now)).toBe(fresh)
 })
