@@ -11,6 +11,7 @@ import { nodeView, stateColor, keyOf } from './vocabulary'
 import { maskText } from './mask'
 import { chips } from './persona'
 import { spinnerGlyph } from './motion'
+import { ctxLevel, ctxText } from './context'
 import { strWidth, takeWidth, truncRunes } from './monitor'
 import type { State } from './run-model'
 
@@ -132,7 +133,7 @@ export function detailView(agents: AgentLike[], id: string, now: number, o: { ca
   const out: Line[] = [
     padTo([s('[← voltar]', { fg: DIM, act: 'back' })], W, [s(`Office › ${parentAgent ? nm(parentAgent) + ' › ' : ''}${nm(n)}`)]),
     [s(`${gv.glyph.trim()} ${nodeView(n.state, { ascii: true, color: false }).label}`, { fg: col, bold: true }), s(`   ${persona.join(' · ')}`, { fg: DIM }), ...(n.state === 'failed' ? [s('   [x] remover', { fg: DIM, act: `dismiss:${dismissKey(n)}` })] : [])],
-    [s(metrics.join('  '), { fg: DIM })],
+    [s(metrics.join('  '), { fg: DIM }), ...(n.ctx === undefined ? [] : [s(`  ${ctxText(n.ctx)}`, { fg: { ok: DIM, warn: stateColor('attention'), crit: stateColor('failed') }[ctxLevel(n.ctx)] })])],
     [s('█'.repeat(fill), { fg: col }), s('░'.repeat(cells - fill), { fg: MUTED }), s(pct === undefined ? '  sem total conhecido' : `  ${Math.round(pct * 100)}%`, { fg: DIM })],
     [],
   ]
@@ -217,7 +218,7 @@ export function detailData(agents: AgentLike[], id: string, now: number): Detail
   return {
     crumb: `Office › ${parentAgent ? maskText(parentAgent.name) + ' › ' : ''}${ch.persona ?? maskText(n.persona || 'Agente')}`,
     name: maskText(n.name), state: n.state, stateLabel: nodeView(n.state, { ascii: true, color: false }).label,
-    chips: [ch.persona, ch.model, ch.effort].filter((x): x is string => !!x), branch: br ? `⎇ ${br}` : wt ? `⧉ ${wt}` : undefined,
+    chips: [ch.persona, ch.model, ch.effort, n.ctx === undefined ? undefined : ctxText(n.ctx)].filter((x): x is string => !!x), branch: br ? `⎇ ${br}` : wt ? `⧉ ${wt}` : undefined,
     done: a.todos?.length ? a.todos.filter(t => t.status === 'completed').length : kids.filter(k => k.state === 'done').length,
     total: a.todos?.length ? a.todos.length : undefined,
     time: fmt(durationOf(n, now)), tokens: a.usage?.tokens !== undefined ? String(a.usage.tokens) : '—',

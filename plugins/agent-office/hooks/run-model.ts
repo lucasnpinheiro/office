@@ -1,6 +1,7 @@
 // Run model: pure graph, progress and the RunModel the renderers read. No engine APIs, no clock, no I/O:
 // the caller passes `now`. Extracted from monitor.ts (T-002); monitor.ts re-exports it until the views migrate.
 import { maskText } from './mask'
+import { ctxPct } from './context'
 import { estimateCostUsd } from './price'
 import { parseDescription, modelLabel, EFFORT_DISPLAY } from './persona'
 import type { AgentRecord } from './office'
@@ -40,6 +41,7 @@ export type Node = {
   children: Node[]
   dependsOn: string[]
   error?: string
+  ctx?: number // context window in use, whole percent; undefined = unknown
 }
 
 export type Graph = { root: Node; nodes: Map<string, Node> }
@@ -47,7 +49,7 @@ export type Graph = { root: Node; nodes: Map<string, Node> }
 const EFFORT_KEY: Record<string, string> = { low: 'low', medium: 'medium', high: 'high', xhigh: 'high', max: 'high' }
 const firstWords = (s?: string): string => (s ?? '').trim().split('\n')[0]!.slice(0, 60)
 
-export type ToolNote = { tool?: string; recent?: string[] }
+export type ToolNote = { tool?: string; recent?: string[]; ctx?: number }
 const isFinal = (s: State) => s === 'done' || s === 'failed' || s === 'inactive'
 // Still in progress: running, or attention without an end (stale). An ended quota error is attention but over.
 export const isOpenNode = (n: { state: State; end?: number }): boolean => n.state === 'running' || (n.state === 'attention' && n.end === undefined)
@@ -83,10 +85,22 @@ export function uniqueNames(g: Graph): Map<string, string> {
   return out
 }
 
+// Every view builds the graph several times per draw and masking is the costly part: same text, same answer.
+// Keyed by text that is already masked when it is stored; emptied when full so it never grows with the session.
+const maskMemo = new Map<string, string>()
+const maskName = (t: string): string => {
+  let m = maskMemo.get(t)
+  if (m === undefined) {
+    if (maskMemo.size >= 5000) maskMemo.clear()
+    maskMemo.set(t, m = maskText(t))
+  }
+  return m
+}
+
 export function buildGraph(agents: readonly AgentRecord[], now: number, sessionGit?: GitInfo, sessionTool?: ToolNote): Graph {
   const root: Node = {
     id: 'session', parentId: '', name: 'Orquestrador', persona: '🧭 Squad Leader', model: 'Opus', effort: 'baixo', kind: 'session',
-    state: 'running', depth: 0, children: [], dependsOn: [], git: sessionGit, tool: sessionTool?.tool, recent: sessionTool?.recent,
+    state: 'running', depth: 0, children: [], dependsOn: [], git: sessionGit, tool: sessionTool?.tool, recent: sessionTool?.recent, ctx: sessionTool?.ctx,
   }
   const g: Graph = { root, nodes: new Map([[root.id, root]]) }
   const byAgentId = new Map<string, Node>()
@@ -102,10 +116,10 @@ export function buildGraph(agents: readonly AgentRecord[], now: number, sessionG
     // no label in the description: fall back to the first prompt line, then the persona
     const label = p.label || firstWords(a.prompt) || p.persona.name
     const n: Node = {
-      id: a.id, parentId: parent.id, name: maskText(label),
+      id: a.id, parentId: parent.id, name: maskName(label),
       persona: p.persona.name, model: model ? modelLabel(model) : '', effort: effort ? EFFORT_DISPLAY[effort]?.label : undefined, kind: 'agent', git: a.git,
       state: a.status === 'error' ? (isQuotaError(a.error) ? 'attention' : 'failed') : a.status === 'done' ? (a.endUnknown ? 'inactive' : 'done') : stale ? 'attention' : a.active === false ? 'pending' : 'running',
-      depth: parent.depth + 1, start: a.startedAt, end: a.endedAt, children: [], dependsOn: [],
+      depth: parent.depth + 1, start: a.startedAt, end: a.endedAt, children: [], dependsOn: [], ctx: ctxPct(a.ctxTokens, a.ctxWindow),
       workflow: typeof a.workflow?.runId === 'string' && a.workflow.runId.trim() ? a.workflow.runId : undefined,
     }
     if (a.status === 'error') n.error = a.error || 'falha'
@@ -118,7 +132,7 @@ export function buildGraph(agents: readonly AgentRecord[], now: number, sessionG
       const tp = clampParent(g, n)
       const id = `${n.id}#${i}`
       const task: Node = {
-        id, parentId: tp.id, name: maskText(t.content), persona: n.persona, model: n.model, effort: n.effort, kind: 'task',
+        id, parentId: tp.id, name: maskName(t.content), persona: n.persona, model: n.model, effort: n.effort, kind: 'task',
         state: todoState(t.status), depth: tp.depth + 1, children: [], dependsOn: prev ? [prev] : [],
       }
       tp.children.push(task)
@@ -327,14 +341,19 @@ export function buildRunModel(agents: readonly AgentRecord[], now: number, caps:
   }
 }
 
-// probe (REQ-201, shape NOT verified against the engine): the plan-limits object inside `$.session.usage()`; absent = undefined
+// The plan limits inside `$.session.usage()`, keyed by window. The engine answers `rateLimits: [{ kind, percentUsed, resetsAt }]`
+// (SessionRateLimit); the object shapes are the status line's. Absent or empty = undefined.
 export function limitsRawOf(u: unknown): Record<string, unknown> | undefined {
-  const o = (u as { rate_limits?: unknown; limits?: unknown } | undefined)
+  const o = (u as { rateLimits?: unknown; rate_limits?: unknown; limits?: unknown } | undefined)
+  if (Array.isArray(o?.rateLimits)) {
+    const xs = (o.rateLimits as { kind?: unknown; percentUsed?: unknown; resetsAt?: unknown }[]).filter(x => typeof x?.kind === 'string')
+    return xs.length ? Object.fromEntries(xs.map(x => [x.kind as string, { used_percentage: x.percentUsed, resets_at: Date.parse(String(x.resetsAt)) / 1000 }])) : undefined
+  }
   const r = o?.rate_limits ?? o?.limits
   return r && typeof r === 'object' ? r as Record<string, unknown> : undefined
 }
 
-// REQ-202/203: header segments from the plan limits (field names NOT verified against the engine: five_hour, seven_day, seven_day_<model>,
+// REQ-202/203: header segments from the plan limits (five_hour, seven_day, seven_day_<model>,
 // each { used_percentage 0..100, resets_at epoch seconds }). Anything missing or invalid is omitted, never invented nor zero.
 export function usageLimits(raw: unknown, now: number): string[] {
   if (!raw || typeof raw !== 'object') return []

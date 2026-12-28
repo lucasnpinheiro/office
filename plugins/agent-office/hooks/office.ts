@@ -33,6 +33,8 @@ export type AgentRecord = {
   steps?: ToolStep[] // finished tool calls in start order, memory only (T-003), capped by capture.MAX_STEPS
   droppedSteps?: number // steps dropped past the cap
   usage?: Usage // tokens from turn.step; undefined = unknown, never zero
+  ctxTokens?: number // tokens its last response was answered over
+  ctxWindow?: number // context window of its model, from $.agent.list()
   workflow?: { runId: string; agentIndex: number } // from the agent.spawn event of a workflow script's agent() (probe 2026-11-05, ADR 0002); no phase, round or name
 }
 export type AgentLike = AgentRecord // alias provisório até as telas migrarem
@@ -101,7 +103,11 @@ export function paneBodyLines(props?: { bodyRows?: number; scroll?: { bodyRows?:
   return props?.bodyRows || props?.scroll?.bodyRows || viewport?.rows || 30
 }
 
-// Signature of what a redraw would show: data + animation frame + second (the clocks). Equal = skip the redraw.
-export function drawSig(agents: AgentLike[], now: number): string {
-  return `${frameFor(agents, now)}|${Math.floor(now / 1000)}|${JSON.stringify(agents)}`
-}
+// Pause between redraws: at least the asked interval, and at least 4x what the last draw took, so drawing never takes
+// more than about a fifth of the time however many agents run.
+export const drawGap = (wantMs: number, lastDrawMs: number): number => Math.max(wantMs, lastDrawMs * 4)
+
+// What is saved for a hot reload: the timeline keeps its last steps only, so a save stays small.
+export const SAVED_STEPS = 20
+export const slim = <T extends AgentRecord>(list: T[]): T[] =>
+  list.map(a => (a.steps && a.steps.length > SAVED_STEPS ? { ...a, steps: a.steps.slice(-SAVED_STEPS), droppedSteps: (a.droppedSteps ?? 0) + a.steps.length - SAVED_STEPS } : a))
