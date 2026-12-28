@@ -624,7 +624,7 @@ export const register: Register = on => {
     if (isLaunchAck(res)) {
       // background: stays "working" until SubagentStop; make sure it carries the id SubagentStop reports
       const aid = launchedAgentId(res)
-      if (aid) await patchAgents($, list => list.map(a => (a.id === e.tool_use_id && !a.agentId ? { ...a, agentId: aid } : a)))
+      if (aid) await patchAgents($, list => onePerAgent(list.map(a => (a.id === e.tool_use_id && !a.agentId ? { ...a, agentId: aid } : a))))
       bg(schedule($))
       return res
     }

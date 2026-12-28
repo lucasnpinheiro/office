@@ -13,13 +13,13 @@ const STOP_GRACE_MS = 2_000 // the engine may still say `running` right after a 
 const LOST_MS = 60_000 // silent this long and unknown to the engine: its stop was missed
 
 // A SendMessage that resumes an agent raises agent.spawn again, with the same agentId (probe 2026-12-28): the first card stays,
-// back at work when the later one is. The same array when no agent has two cards.
+// in the state of the later one unless it is still at work. The same array when no agent has two cards.
 export function onePerAgent<T extends AgentRecord>(list: T[]): T[] {
   const at = new Map<string, number>(), out: T[] = []
   for (const a of list) {
     const i = a.agentId && !a.workflow ? at.get(a.agentId) : undefined
     if (i === undefined) { if (a.agentId && !a.workflow) at.set(a.agentId, out.length); out.push(a) }
-    else if (a.status === 'working' && out[i]!.status !== 'working') out[i] = { ...out[i]!, status: 'working', active: true, endedAt: undefined, endUnknown: undefined, error: undefined, seenAt: a.seenAt }
+    else if (out[i]!.status !== 'working') out[i] = { ...out[i]!, status: a.status, active: a.active, endedAt: a.endedAt, endUnknown: a.endUnknown, error: a.error, seenAt: a.seenAt }
   }
   return out.length === list.length ? list : out
 }
