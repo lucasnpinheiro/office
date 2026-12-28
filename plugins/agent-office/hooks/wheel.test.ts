@@ -11,7 +11,7 @@ type Usage = { input_tokens: number; output_tokens: number; cache_creation_input
 const USAGE = (n: number): Usage => ({ input_tokens: n, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 })
 
 // ui.open/focus/status/session answers, a spawn that gives each agent a distinct agentId, and a turn.step that answers the usage the test sets
-function setup($: any, on: any, o: { process?: (argv: readonly string[], cwd?: string) => unknown; usd?: number; noAgentId?: boolean; stopDuringSpawn?: boolean } = {}) {
+function setup($: any, on: any, o: { process?: (argv: readonly string[], cwd?: string) => unknown; usd?: number; noAgentId?: boolean; stopDuringSpawn?: boolean; sameAgent?: boolean } = {}) {
   let n = 0
   const box = { usage: undefined as Usage | undefined }
   on('ui.open', async () => ({ value: { isPlaced: true } }))
@@ -22,7 +22,7 @@ function setup($: any, on: any, o: { process?: (argv: readonly string[], cwd?: s
   on('session.cwd', async () => ({ value: '/work/meuapp' }))
   on('session.id', async () => ({ value: 'abcdef123' }))
   on('agent.spawn', async () => {
-    const agentId = `ag-${++n}`
+    const agentId = o.sameAgent ? 'same' : `ag-${++n}`
     if (o.stopDuringSpawn) await $.classic.SubagentStop({ agent_id: agentId } as any) // fast agent: stops before the spawn resolves
     return { model: 'haiku', ...(o.noAgentId ? {} : { agentId }) } as any
   })
@@ -96,4 +96,16 @@ test('/office status checks the engine before it answers', async ($, on) => {
   expect(await ask()).toContain('em execução: 1')
   status = 'completed' // no stop event reached the plugin, and the periodic check is seconds away
   expect(await ask()).toContain('em execução: 0')
+})
+
+test('an agent resumed by SendMessage is one agent at once, with its tokens counted once', async ($, on) => {
+  const box = setup($, on, { sameAgent: true })
+  await spawn($, 'tu1', 'Dev: a')
+  await $.classic.SubagentStop({ agent_id: 'same' } as any)
+  await spawn($, 'msg1', 'Dev: a') // the monitor is closed: no periodic check runs
+  box.usage = USAGE(1000)
+  await step($, { agentId: 'same' })
+  const r = await $.command.run({ command: 'office', args: 'status' } as any)
+  expect((r as any).text).toContain('agentes: 1 ')
+  expect((r as any).text).toContain('em execução: 1')
 })

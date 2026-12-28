@@ -12,6 +12,18 @@ const SPAWN_GRACE_MS = 5_000 // a spawn still resolving has no agentId yet: its 
 const STOP_GRACE_MS = 2_000 // the engine may still say `running` right after a stop
 const LOST_MS = 60_000 // silent this long and unknown to the engine: its stop was missed
 
+// A SendMessage that resumes an agent raises agent.spawn again, with the same agentId (probe 2026-12-28): the first card stays,
+// back at work when the later one is. The same array when no agent has two cards.
+export function onePerAgent<T extends AgentRecord>(list: T[]): T[] {
+  const at = new Map<string, number>(), out: T[] = []
+  for (const a of list) {
+    const i = a.agentId && !a.workflow ? at.get(a.agentId) : undefined
+    if (i === undefined) { if (a.agentId && !a.workflow) at.set(a.agentId, out.length); out.push(a) }
+    else if (a.status === 'working' && out[i]!.status !== 'working') out[i] = { ...out[i]!, status: 'working', active: true, endedAt: undefined, endUnknown: undefined, error: undefined, seenAt: a.seenAt }
+  }
+  return out.length === list.length ? list : out
+}
+
 // `askedAt`: when the facts were asked for; a stop heard since then is newer than they are.
 // The same array when nothing changed, so the caller can skip the redraw.
 export function syncAgents(list: AgentRecord[], facts: readonly AgentFact[], now: number, askedAt = now): AgentRecord[] {
@@ -27,11 +39,8 @@ export function syncAgents(list: AgentRecord[], facts: readonly AgentFact[], now
   // An Agent call the engine cancelled ("This call has not run, because a message for you came first") leaves a card that never
   // gets an agentId, so nothing could end it. Were it only slow to start, its fact adds it back.
   const ghost = (a: AgentRecord): boolean => !a.agentId && !a.workflow && a.status === 'working' && now - a.startedAt > LOST_MS
-  // A SendMessage that resumes an agent raises agent.spawn again, with the same agentId (probe 2026-12-28): the first card stays.
-  const seen = new Set<string>()
-  const twice = (a: AgentRecord): boolean => { if (!a.agentId || a.workflow) return false; const had = seen.has(a.agentId); seen.add(a.agentId); return had }
-  const kept = list.filter(a => !ghost(a) && !twice(a))
-  if (kept.length !== list.length) { changed = true; list = kept }
+  const kept = onePerAgent(list.some(ghost) ? list.filter(a => !ghost(a)) : list)
+  if (kept !== list) { changed = true; list = kept }
   const out = list.map(a => {
     if (!a.agentId || a.workflow) return a // the engine lists no workflow agent
     const f = byId.get(a.agentId)
