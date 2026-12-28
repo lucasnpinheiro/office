@@ -458,6 +458,15 @@ const timeline = (g: Graph, now: number) => {
 const BORDER: Record<State, string> = { running: STATE_COLOR.running, failed: STATE_COLOR.failed, attention: STATE_COLOR.attention, done: '#4b5563', pending: '#4b5563', inactive: '#4b5563' }
 // how far the cards view can scroll right now (module memory set by the last render; the reducer clamps with it)
 export const mapScrollStep = (cur: number, dir: 'scrollDown' | 'scrollUp'): number => detailScrollStep(Math.min(cur, scrollInfo.max), dir, scrollInfo.max + 1) // j/k: 3 lines, clamped (REQ-005)
+// Mouse wheel: the window only stops at card rows, so an event moves whole stops (a 3-line step showed nothing until the third
+// tick). Lists have no stops and move 3 lines a tick.
+export function wheelTo(cur: number, by: number): number {
+  const at = Math.min(cur, scrollInfo.max), n = Math.min(Math.abs(by), 5), dir = Math.sign(by), u = scrollInfo.units
+  if (u.length < 2) return Math.max(0, Math.min(scrollInfo.max, at + dir * 3 * n))
+  let i = 0
+  while (i < u.length - 1 && u[i + 1]! <= at) i++
+  return u[Math.max(0, Math.min(u.length - 1, i + dir * Math.ceil(n / 3)))]!
+}
 export const scrollInfo = { max: 0, units: [] as number[] } // units: first row of each card block the window can start at (one card per press)
 // host body of 8 rows or fewer (80x24 gives 6): cards shrink to 4 rows (name + pill, model + status, borders) so one fits whole
 export const SHORT_PANE = 8

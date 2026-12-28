@@ -246,6 +246,16 @@ export function hiddenIds(g: Graph, now: number, dismissed: Set<string> = new Se
   return hidden
 }
 
+// Agents that left the screen leave the list too: an ended agent costs nothing once it is gone. One that still has a visible
+// descendant stays, since the tree hangs from it. The same array when there is nothing to drop.
+export function dropGone<T extends AgentRecord>(list: T[], now: number, dismissed?: Set<string>): T[] {
+  if (!list.some(a => a.status !== 'working')) return list
+  const g = buildGraph(list, now), hid = hiddenIds(g, now, dismissed)
+  const shown = (n: Node): boolean => n.children.some(k => k.kind === 'agent' && (!hid.has(k.id) || shown(k)))
+  const out = list.filter(a => a.status === 'working' || !hid.has(a.id) || shown(g.nodes.get(a.id)!))
+  return out.length === list.length ? list : out
+}
+
 export const maxDepthOf = (g: Graph): number => Math.max(0, ...[...g.nodes.values()].map(n => n.depth))
 
 // ---------- RunModel (contrato em spec/04-contracts.md) ----------
