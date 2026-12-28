@@ -19,7 +19,7 @@ export function onePerAgent<T extends AgentRecord>(list: T[]): T[] {
   for (const a of list) {
     const i = a.agentId && !a.workflow ? at.get(a.agentId) : undefined
     if (i === undefined) { if (a.agentId && !a.workflow) at.set(a.agentId, out.length); out.push(a) }
-    else if (out[i]!.status !== 'working') out[i] = { ...out[i]!, status: a.status, active: a.active, endedAt: a.endedAt, endUnknown: a.endUnknown, error: a.error, seenAt: a.seenAt }
+    else if (out[i]!.status !== 'working') out[i] = { ...out[i]!, status: a.status, active: true, endedAt: a.endedAt, endUnknown: a.endUnknown, error: a.error, seenAt: a.seenAt }
   }
   return out.length === list.length ? list : out
 }
