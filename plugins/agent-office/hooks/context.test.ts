@@ -1,6 +1,6 @@
 import { test, expect } from 'claude-code/testing'
 import { ctxLevel, ctxPct, ctxText, ctxTokensOf, ctxWarnings } from './context'
-import { syncAgents } from './sync'
+import { onePerAgent, syncAgents } from './sync'
 import { dropGone, limitsRawOf, usageLimits } from './run-model'
 import { renderCompact, statusText, detectCaps, scrollInfo, wheelTo } from './compact'
 import { lineText, lineWidth, strWidth, takeWidth } from './monitor'
@@ -56,6 +56,17 @@ test('sync: a launch that never became an agent leaves the list after a minute; 
   const young = [{ ...ghost, startedAt: now - 5000, seenAt: now - 5000 }]
   expect(syncAgents(young, [], now)).toBe(young)
   const wf = [{ ...ghost, workflow: { runId: 'r', agentIndex: 0 } }]
+  expect(syncAgents(wf, [], now)).toBe(wf)
+})
+test('sync: an agent resumed by SendMessage keeps one card, its first, under its real parent', () => {
+  const first = agent({ status: 'done', endedAt: now - 9000 })
+  const again = agent({ id: 'message-1', parentAgentId: 'sender' })
+  const out = syncAgents([first, again], [fact()], now)
+  expect(out.map(a => [a.id, a.status])).toEqual([['t1', 'working']])
+  expect(syncAgents([again], [fact()], now)[0]!.parentAgentId).toBe(undefined) // the first card had already left: the sender is no parent
+  const failed = onePerAgent([first, agent({ id: 'message-1', status: 'error', endedAt: now, error: 'limite' })])
+  expect(failed.map(a => [a.id, a.status, a.error])).toEqual([['t1', 'error', 'limite']])
+  const wf = [agent({ workflow: { runId: 'r', agentIndex: 0 } }), agent({ id: 't2', workflow: { runId: 'r', agentIndex: 1 } })]
   expect(syncAgents(wf, [], now)).toBe(wf)
 })
 test('dropGone: ended agents leave the list 30 s later, a parent stays while a child is on screen', () => {

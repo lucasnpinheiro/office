@@ -22,7 +22,7 @@ import { fmtUsd } from './view-cost'
 import type { Ui } from './actions'
 import type { Mode, Caps } from './compact'
 import type { Thumb } from './monitor'
-import { syncAgents } from './sync'
+import { syncAgents, onePerAgent } from './sync'
 import { ctxPct, ctxTokensOf, ctxWarnings } from './context'
 import { applyTool, noteTool, shotFrom, pruneShots, endedAtFrom, firstLine, isLaunchAck, launchedAgentId, worktreeOf, isolatedCall } from './stats'
 import { addSessionTokens, addUsage, recordSafely, toolStep, usageOf, errorText, toolArgs } from './capture'
@@ -528,6 +528,8 @@ export const register: Register = on => {
     }
     if (sub === 'expand') { await update($, collapsedAt, () => []); return { text: 'Ramos expandidos.' } }
     if (sub === 'status') {
+      await syncList($, 0).catch(() => undefined) // right after a reload the list is still the saved copy
+      await dropEnded($)
       const all: OfficeAgent[] = await agentsOf($)
       const open: boolean = await read($, isOpen)
       return { text: statusLines(all, Date.now(), open, open && !(await placed($)) ? (undrawn ?? '') : undefined).join('\n') }
@@ -592,7 +594,7 @@ export const register: Register = on => {
       if (agentId) {
         // a fast agent can stop before this resolves (probe 2026-11-05: the workflow SubagentStop carries the spawn's agentId): apply the early stop
         const early = earlyStops.delete(agentId)
-        await patchAgents($, list => list.map(a => (a.id === entry.id ? { ...a, agentId, ...(early && a.status === 'working' ? { status: 'done' as Status, endedAt: Date.now() } : {}) } : a)))
+        await patchAgents($, list => onePerAgent(list.map(a => (a.id === entry.id ? { ...a, agentId, ...(early && a.status === 'working' ? { status: 'done' as Status, endedAt: Date.now() } : {}) } : a))))
       } else if (workflow) {
         // no agentId: the SubagentStop can never be matched to this workflow agent, so it must not stay active/stalled forever
         await patchAgents($, list => list.map(a => (a.id === entry.id && a.status === 'working' ? { ...a, status: 'done' as Status, endedAt: Date.now(), endUnknown: true } : a)))
@@ -622,7 +624,7 @@ export const register: Register = on => {
     if (isLaunchAck(res)) {
       // background: stays "working" until SubagentStop; make sure it carries the id SubagentStop reports
       const aid = launchedAgentId(res)
-      if (aid) await patchAgents($, list => list.map(a => (a.id === e.tool_use_id && !a.agentId ? { ...a, agentId: aid } : a)))
+      if (aid) await patchAgents($, list => onePerAgent(list.map(a => (a.id === e.tool_use_id && !a.agentId ? { ...a, agentId: aid } : a))))
       bg(schedule($))
       return res
     }
