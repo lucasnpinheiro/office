@@ -36,6 +36,15 @@ test('sync: a resumed agent runs again, an ended one stops, a lost one stops', (
   expect(syncAgents([agent({ seenAt: now - 61_000 })], [], now)[0]!.status).toBe('done')
   expect(syncAgents([agent()], [], now)[0]!.status).toBe('working')
 })
+test('sync: facts older than a stop, or read right after it, never revive the agent', () => {
+  const ended = (ago: number) => [agent({ status: 'done', endedAt: now - ago })]
+  expect(syncAgents(ended(100), [fact({ status: 'waiting' })], now, now - 200)[0]!.status).toBe('done')
+  expect(syncAgents(ended(500), [fact()], now)[0]!.status).toBe('done')
+  expect(syncAgents(ended(500), [fact({ status: 'waiting' })], now)[0]!.status).toBe('working')
+})
+test('warnings name six sessions at most', () => {
+  expect(ctxWarnings(Array.from({ length: 9 }, (_, i) => ({ name: `n${i}`, pct: 90 })))[0]!.text).toContain('n5 90% · +3')
+})
 test('sync: an agent never seen is added before its children, masked; a spawn still resolving is not doubled', () => {
   const out = syncAgents([agent({ startedAt: now - 50_000, parentAgentId: 'p' })], [fact(), fact({ id: 'p', description: 'pai token=abc123', startTime: now - 90_000 })], now)
   expect(out.map(a => a.agentId)).toEqual(['p', 'a1'])

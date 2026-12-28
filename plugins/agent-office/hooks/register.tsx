@@ -112,9 +112,10 @@ const passOn = (_$: unknown, e: any, next: ((e: any) => any) & { called?: boolea
 const SAVE_MS = 3000
 let live: OfficeAgent[] = []
 let loading: Promise<void> | undefined
+let loaded = false // a failed load must not be saved over the stored list
 let saveTimer: { cancel: () => void } | undefined
 async function agentsOf($: EngineInterface): Promise<OfficeAgent[]> {
-  await (loading ??= Promise.resolve(read($, office)).then(l => { live = l as OfficeAgent[] }, () => undefined))
+  await (loading ??= Promise.resolve(read($, office)).then(l => { live = l as OfficeAgent[]; loaded = true }, () => undefined))
   return live
 }
 async function patchAgents($: EngineInterface, fn: (list: OfficeAgent[]) => OfficeAgent[]): Promise<void> {
@@ -123,7 +124,7 @@ async function patchAgents($: EngineInterface, fn: (list: OfficeAgent[]) => Offi
   if (next === live) return
   live = next
   redraw($)
-  saveTimer ??= $.clock.after(SAVE_MS, () => { saveTimer = undefined; bg(update($, office, () => slim(live))) })
+  saveTimer ??= $.clock.after(SAVE_MS, () => { saveTimer = undefined; if (loaded) bg(update($, office, () => slim(live))) })
 }
 
 // One redraw request at a time, spaced by drawGap: a burst of tool calls costs one draw, not one each.
@@ -144,10 +145,10 @@ const SYNC_MS = 3000
 let syncedAt = 0
 async function syncList($: EngineInterface, minMs = SYNC_MS): Promise<void> {
   if (Date.now() - syncedAt < minMs) return
-  syncedAt = Date.now()
+  const askedAt = syncedAt = Date.now()
   const facts = await $.agent.list()
   const before = await agentsOf($)
-  await patchAgents($, list => syncAgents(list, facts, Date.now()) as OfficeAgent[])
+  await patchAgents($, list => syncAgents(list, facts, Date.now(), askedAt) as OfficeAgent[])
   if (live !== before && !timer) await schedule($) // an agent resumed while the clock was stopped
 }
 
@@ -432,7 +433,7 @@ export const register: Register = on => {
     await update($, colsAt, () => 0) // a previous /office width does not outlive its session; OFFICE_WIDTH below wins
     // sid fallback: this session's id when the engine gives one, never a previous session's
     const sid = await $.session.id().catch(() => '')
-    if (sid !== liveSid && liveSid !== undefined) { saveTimer?.cancel(); saveTimer = undefined; loading = undefined } // another session in this process: its own saved list
+    if (sid !== liveSid && liveSid !== undefined) { saveTimer?.cancel(); saveTimer = undefined; loading = undefined; loaded = false } // another session in this process: its own saved list
     liveSid = sid
     await update($, sidAt, () => sid || '')
     bg(refreshUsd($)) // context use and plan limits of a resumed session, before its first response

@@ -19,10 +19,11 @@ export function ctxTokensOf(res: unknown): number | undefined {
 
 export const ctxText = (pct: number): string => `${ctxLevel(pct) === 'ok' ? '' : '▲ '}ctx ${pct}%`
 
+const MAX_NAMES = 6
 // Warning rows, critical first: "▲ Contexto crítico (>75%): main 81% · IMPL-3 77%".
 export function ctxWarnings(items: { name: string; pct?: number }[]): { level: 'warn' | 'crit'; text: string }[] {
   return (['crit', 'warn'] as const).flatMap(level => {
     const xs = items.filter((x): x is { name: string; pct: number } => x.pct !== undefined && ctxLevel(x.pct) === level).sort((a, b) => b.pct - a.pct)
-    return xs.length ? [{ level, text: `▲ Contexto ${level === 'crit' ? `crítico (>${CTX_CRIT}%)` : `alto (>${CTX_WARN}%)`}: ${xs.map(x => `${x.name} ${x.pct}%`).join(' · ')}` }] : []
+    return xs.length ? [{ level, text: `▲ Contexto ${level === 'crit' ? `crítico (>${CTX_CRIT}%)` : `alto (>${CTX_WARN}%)`}: ${xs.slice(0, MAX_NAMES).map(x => `${x.name} ${x.pct}%`).join(' · ')}${xs.length > MAX_NAMES ? ` · +${xs.length - MAX_NAMES}` : ''}` }] : []
   })
 }

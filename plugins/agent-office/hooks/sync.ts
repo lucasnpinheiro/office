@@ -9,10 +9,12 @@ export type AgentFact = { id: string; description: string; type: string; status:
 const LIVE = new Set(['pending', 'running', 'waiting'])
 const OVER = new Set(['completed', 'failed', 'killed'])
 const SPAWN_GRACE_MS = 5_000 // a spawn still resolving has no agentId yet: its hook adds it
+const STOP_GRACE_MS = 2_000 // the engine may still say `running` right after a stop
 const LOST_MS = 60_000 // silent this long and unknown to the engine: its stop was missed
 
+// `askedAt`: when the facts were asked for; a stop heard since then is newer than they are.
 // The same array when nothing changed, so the caller can skip the redraw.
-export function syncAgents(list: AgentRecord[], facts: readonly AgentFact[], now: number): AgentRecord[] {
+export function syncAgents(list: AgentRecord[], facts: readonly AgentFact[], now: number, askedAt = now): AgentRecord[] {
   const byId = new Map(facts.map(f => [f.id, f]))
   let changed = false
   const put = (a: AgentRecord, p: Partial<AgentRecord>): AgentRecord => { changed = true; return { ...a, ...p } }
@@ -23,7 +25,7 @@ export function syncAgents(list: AgentRecord[], facts: readonly AgentFact[], now
     let r = a
     if (f.contextWindowSize && f.contextWindowSize !== r.ctxWindow) r = put(r, { ctxWindow: f.contextWindowSize })
     if (LIVE.has(f.status)) {
-      if (r.status !== 'working') r = put(r, { status: 'working', active: true, endedAt: undefined, endUnknown: undefined, error: undefined, seenAt: now })
+      if (r.status !== 'working') r = askedAt - (r.endedAt ?? 0) <= (f.status === 'waiting' ? 0 : STOP_GRACE_MS) ? r : put(r, { status: 'working', active: true, endedAt: undefined, endUnknown: undefined, error: undefined, seenAt: now })
       else if (f.status === 'waiting' && now - (r.seenAt ?? 0) > LOST_MS) r = put(r, { seenAt: now }) // held by its own children, not stalled
     } else if (OVER.has(f.status) && r.status === 'working') {
       r = put(r, f.status === 'failed' ? { status: 'error', endedAt: now, error: r.error ?? 'falha' } : { status: 'done', endedAt: now })
