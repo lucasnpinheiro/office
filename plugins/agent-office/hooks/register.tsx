@@ -528,6 +528,8 @@ export const register: Register = on => {
     }
     if (sub === 'expand') { await update($, collapsedAt, () => []); return { text: 'Ramos expandidos.' } }
     if (sub === 'status') {
+      await syncList($, 0).catch(() => undefined) // right after a reload the list is still the saved copy
+      await dropEnded($)
       const all: OfficeAgent[] = await agentsOf($)
       const open: boolean = await read($, isOpen)
       return { text: statusLines(all, Date.now(), open, open && !(await placed($)) ? (undrawn ?? '') : undefined).join('\n') }

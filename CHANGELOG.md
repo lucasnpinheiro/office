@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.28.49 (agent-office, one card per agent)
+
+- Fix: each SendMessage that resumed an agent added another card for it, counted as one more agent (57 shown in a session with 42).
+- Fix: `/office status` right after `/reload-plugins` answered from the saved copy; it now checks the engine's list first.
+
 ## 0.28.48 (agent-office, cancelled launches)
 
 - Fix: an Agent call cancelled before it started (a message came first) left a card with no agent id, counted as running for the rest of the session. It now leaves the list after a minute.

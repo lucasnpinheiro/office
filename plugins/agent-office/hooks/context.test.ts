@@ -58,6 +58,15 @@ test('sync: a launch that never became an agent leaves the list after a minute; 
   const wf = [{ ...ghost, workflow: { runId: 'r', agentIndex: 0 } }]
   expect(syncAgents(wf, [], now)).toBe(wf)
 })
+test('sync: an agent resumed by SendMessage keeps one card, its first, under its real parent', () => {
+  const first = agent({ status: 'done', endedAt: now - 9000 })
+  const again = agent({ id: 'message-1', parentAgentId: 'sender' })
+  const out = syncAgents([first, again], [fact()], now)
+  expect(out.map(a => [a.id, a.status])).toEqual([['t1', 'working']])
+  expect(syncAgents([again], [fact()], now)[0]!.parentAgentId).toBe(undefined) // the first card had already left: the sender is no parent
+  const wf = [agent({ workflow: { runId: 'r', agentIndex: 0 } }), agent({ id: 't2', workflow: { runId: 'r', agentIndex: 1 } })]
+  expect(syncAgents(wf, [], now)).toBe(wf)
+})
 test('dropGone: ended agents leave the list 30 s later, a parent stays while a child is on screen', () => {
   const end = { status: 'done', endedAt: now - 31_000 }
   expect(dropGone([agent(end), agent({ id: 't2', agentId: 'a2' })], now).map(a => a.id)).toEqual(['t2'])

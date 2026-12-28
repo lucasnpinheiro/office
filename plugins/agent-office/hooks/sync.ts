@@ -27,13 +27,17 @@ export function syncAgents(list: AgentRecord[], facts: readonly AgentFact[], now
   // An Agent call the engine cancelled ("This call has not run, because a message for you came first") leaves a card that never
   // gets an agentId, so nothing could end it. Were it only slow to start, its fact adds it back.
   const ghost = (a: AgentRecord): boolean => !a.agentId && !a.workflow && a.status === 'working' && now - a.startedAt > LOST_MS
-  const kept = list.some(ghost) ? list.filter(a => !ghost(a)) : list
-  if (kept !== list) { changed = true; list = kept }
+  // A SendMessage that resumes an agent raises agent.spawn again, with the same agentId (probe 2026-12-28): the first card stays.
+  const seen = new Set<string>()
+  const twice = (a: AgentRecord): boolean => { if (!a.agentId || a.workflow) return false; const had = seen.has(a.agentId); seen.add(a.agentId); return had }
+  const kept = list.filter(a => !ghost(a) && !twice(a))
+  if (kept.length !== list.length) { changed = true; list = kept }
   const out = list.map(a => {
     if (!a.agentId || a.workflow) return a // the engine lists no workflow agent
     const f = byId.get(a.agentId)
     if (!f) return a.status === 'working' && now - (a.seenAt ?? a.startedAt) > LOST_MS ? put(a, { status: 'done', endedAt: now }) : a
     let r = a
+    if (f.parentId !== r.parentAgentId) r = put(r, { parentAgentId: f.parentId }) // a resumed one names the sender
     if (f.contextWindowSize && f.contextWindowSize !== r.ctxWindow) r = put(r, { ctxWindow: f.contextWindowSize })
     if (live(f)) {
       if (r.status !== 'working') r = askedAt - (r.endedAt ?? 0) <= (f.status === 'waiting' ? 0 : STOP_GRACE_MS) ? r : put(r, { status: 'working', active: true, endedAt: undefined, endUnknown: undefined, error: undefined, seenAt: now })

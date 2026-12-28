@@ -85,3 +85,15 @@ test('the pane being measured does not reset the scroll', async ($, on) => {
   await wheel($, 1)
   expect(await shot($)).toContain('↑ mais 3/')
 })
+
+test('/office status checks the engine before it answers', async ($, on) => {
+  let status = 'running'
+  on('agent.list', async () => ({ value: [{ id: 'ag-1', description: 'Dev: a', type: 'rapido', status, taskStatus: status, startTime: 1, label: '', cwd: '/w', tokenCount: 0, tokenSamples: [] }] }) as any)
+  setup($, on)
+  await start($)
+  await spawn($, 'tu1', 'Dev: a')
+  const ask = async () => ((await $.command.run({ command: 'office', args: 'status' } as any)) as any).text
+  expect(await ask()).toContain('em execução: 1')
+  status = 'completed' // no stop event reached the plugin, and the periodic check is seconds away
+  expect(await ask()).toContain('em execução: 0')
+})
