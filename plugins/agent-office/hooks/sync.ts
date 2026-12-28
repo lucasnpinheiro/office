@@ -24,6 +24,11 @@ export function syncAgents(list: AgentRecord[], facts: readonly AgentFact[], now
   const byId = new Map(facts.map(f => [f.id, f]))
   let changed = false
   const put = (a: AgentRecord, p: Partial<AgentRecord>): AgentRecord => { changed = true; return { ...a, ...p } }
+  // An Agent call the engine cancelled ("This call has not run, because a message for you came first") leaves a card that never
+  // gets an agentId, so nothing could end it. Were it only slow to start, its fact adds it back.
+  const ghost = (a: AgentRecord): boolean => !a.agentId && !a.workflow && a.status === 'working' && now - a.startedAt > LOST_MS
+  const kept = list.some(ghost) ? list.filter(a => !ghost(a)) : list
+  if (kept !== list) { changed = true; list = kept }
   const out = list.map(a => {
     if (!a.agentId || a.workflow) return a // the engine lists no workflow agent
     const f = byId.get(a.agentId)

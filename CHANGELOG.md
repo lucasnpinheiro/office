@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.28.48 (agent-office, cancelled launches)
+
+- Fix: an Agent call cancelled before it started (a message came first) left a card with no agent id, counted as running for the rest of the session. It now leaves the list after a minute.
+
 ## 0.28.47 (agent-office, ended agents dropped; mouse wheel)
 
 - Change: an ended agent is removed from memory and counters when its card leaves the screen (30 s after the end, 2 min for a failure), unless a visible child hangs from it. Its tokens stay in the session total.
