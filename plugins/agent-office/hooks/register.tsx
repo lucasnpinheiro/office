@@ -9,9 +9,9 @@ import { frameFor, nextDelay, parseSub, paneWidth, paneBodyLines, drawGap, slim,
 import { renderMonitor, inlineSize, WORKTREE_COLOR, buildGraph, elapsedOf, fmtMMSS, strWidth } from './monitor'
 import { TONE as TONE_OF } from './app-cards'
 import { VIEW_TABS } from './vocabulary'
-import { mapScrollStep, renderCompact, titleRows, treeHasCollapsed, previewLines, detectCaps, statusText, asciiLine, DEFAULT_MODE, MODES, alertsOf, keepOf, ctxItems } from './compact'
+import { mapScrollStep, wheelTo, scrollInfo, renderCompact, titleRows, treeHasCollapsed, previewLines, detectCaps, statusText, asciiLine, DEFAULT_MODE, MODES, alertsOf, keepOf, ctxItems } from './compact'
 import type { CView } from './compact'
-import { buildRunModel, limitsRawOf, usageLimits, dismissKey } from './run-model'
+import { buildRunModel, dropGone, limitsRawOf, usageLimits, dismissKey } from './run-model'
 import { CAPABILITIES, canUse } from './capabilities'
 import { sideDetail } from './layout'
 import { detailView, detailScrollStep } from './view-detail'
@@ -140,6 +140,14 @@ function redraw($: EngineInterface): void {
   else drawTimer = $.clock.after(wait, ask)
 }
 
+// What the person did (key, click, wheel, command) shows at once, whatever the animation's pace.
+function redrawNow($: EngineInterface): void {
+  drawTimer?.cancel()
+  drawTimer = undefined
+  askedAt = Date.now()
+  $.ui.invalidate('ui.render')
+}
+
 // The engine's own agent list corrects ours (sync.ts), at most every SYNC_MS.
 const SYNC_MS = 3000
 let syncedAt = 0
@@ -206,10 +214,23 @@ function stopTicking(): number {
   return tick.next()
 }
 
+// Ended agents that left the screen leave the memory, the counters and every later draw; their tokens stay in the session total.
+async function dropEnded($: EngineInterface): Promise<void> {
+  const list = await agentsOf($)
+  if (!list.some(a => a.status !== 'working')) return
+  const dismissed = new Set((await read($, dismissedAt)) as string[])
+  const open: string = await read($, selectedAt)
+  let gone: OfficeAgent[] = []
+  await patchAgents($, l => { const keep = dropGone(l, Date.now(), dismissed, open); if (keep !== l) gone = l.filter(a => !keep.includes(a)); return keep })
+  const tokens = gone.reduce((n, a) => n + (a.usage?.tokens ?? 0), 0)
+  if (tokens) await update($, sessionTokensAt, cur => (cur ?? 0) + tokens)
+}
+
 // one redraw timer at most; self-rescheduling so the rate follows activity
 async function schedule($: EngineInterface) {
   const gen = stopTicking()
   if (!(await read($, isOpen))) return
+  await dropEnded($)
   const list = await agentsOf($)
   if (Date.now() - resizedAt >= RESIZE_MS) bg(resizeIfNeeded($))
   bg(syncList($))
@@ -297,10 +318,12 @@ async function wantSize($: EngineInterface, list: OfficeAgent[], collapsed: stri
   const wcols = (await read($, colsAt)) || 80
   const now = Date.now()
   const usd: number | null = await read($, sessionUsdAt)
+  const kept = { ...scrollInfo } // measuring lays out without a height limit: it must not touch the pane's own scroll range
   const lines = renderCompact(list, now, {
     width: wcols, caps, mode: (await read($, modeAt)) as Mode, query: await read($, queryAt), expanded: new Set(), maxCardRows: 99,
     model: await runModelOf($, list, now), captureIo: await captureIoOf($), sessionUsd: usd ?? undefined, limits: (await read($, sessionLimitsAt)) ?? undefined, ahead: aheadNow(),
   })
+  Object.assign(scrollInfo, kept)
   return { rows: Math.min(40, Math.max(8, lines.length + 1)), columns: wcols }
 }
 let lastSize = ''
@@ -382,13 +405,13 @@ async function dispatch($: EngineInterface, a: string) {
     const total = detailView((await agentsOf($)), sel, Date.now()).lines.length // render is pure: count here, not in the render hook
     const at = Number(await read($, scrollAt)) || 0
     await update($, scrollAt, () => detailScrollStep(at, a, total))
-    redraw($)
+    redrawNow($)
     return
   }
   if (a === 'scrollDown' || a === 'scrollUp') {
     const to = mapScrollStep(Number(await read($, scrollAt)) || 0, a)
     await update($, scrollAt, () => to)
-    redraw($)
+    redrawNow($)
     return
   }
   if (a === 'copy') return copySelected($)
@@ -399,7 +422,8 @@ async function dispatch($: EngineInterface, a: string) {
   if (r.close) return closeOffice($)
   if (r.state.selected !== ui.selected || r.state.mode !== ui.mode || r.state.view !== ui.view) await update($, scrollAt, () => 0) // opening or leaving a detail, or changing tab, starts at the top
   await writeUi($, r.state)
-  redraw($)
+  if (r.state.selected !== ui.selected) bg(dropEnded($)) // the detail just left may be of an ended agent
+  redrawNow($)
   if (a === 'view' || r.state.view !== ui.view) bg(resizeIfNeeded($)) // map and compact want different pane sizes (g on Mapa changes the view too)
   if (!r.state.searching) bg($.ui.focus({ requestId: PANE, key: 'hk-first' }))
 }
@@ -413,8 +437,8 @@ async function copySelected($: EngineInterface): Promise<void> {
   const r: unknown = await Promise.resolve($.ui.copy({ text })).catch(() => ({ isCopied: false, reason: 'error' })) // a throw never carries the text
   if (!copyOk(r)) { $.ui.log(`Não copiado: ${(r as { reason?: string } | null)?.reason ?? 'sem resposta'}`); return }
   await update($, copiedAt, () => Date.now())
-  redraw($)
-  $.clock.after(COPY_NOTE_MS, () => redraw($))
+  redrawNow($)
+  $.clock.after(COPY_NOTE_MS, () => redrawNow($))
 }
 
 let liveSid: string | undefined // session the live list belongs to
@@ -474,7 +498,7 @@ export const register: Register = on => {
       if (want === 'map' && onTerminal()) await update($, modeAt, () => 'map') // the terminal's map is the centred org chart
       if (want === 'cards') { await update($, modeAt, () => 'cards'); await update($, modeChosenAt, () => true) } // view cards = the grid mode
       await update($, autoViewAt, () => false) // an explicit choice is never overridden by the surface default
-      redraw($)
+      redrawNow($)
       bg(resizeIfNeeded($))
       return { text: `Visão: ${v}.` }
     }
@@ -483,16 +507,16 @@ export const register: Register = on => {
       const want = arg.toLowerCase()
       if (want && !MODES.includes(want as Mode)) return { text: `Modo desconhecido: ${arg}. Use ${MODES.join('|')}.` } // keeps the current mode (mode and g alike)
       const m = want ? (want as Mode) : applyAction({ ...(await readUi($)), mode: cur }, 'group', await groupCtx($, await readUi($))).state.mode
-      await update($, modeAt, () => m); await update($, modeChosenAt, () => true); redraw($); return { text: `Modo: ${m}.` }
+      await update($, modeAt, () => m); await update($, modeChosenAt, () => true); redrawNow($); return { text: `Modo: ${m}.` }
     }
-    if (w0 === 'search' || w0 === 'buscar') { await update($, queryAt, () => arg); redraw($); return { text: arg ? `Busca: ${arg}` : 'Busca limpa.' } }
-    if (w0 === 'open' || w0 === 'detalhe') { await update($, selectedAt, () => arg); await update($, attachAt, () => ''); redraw($); return { text: arg ? `Detalhe: ${arg}` : 'Detalhe fechado.' } }
+    if (w0 === 'search' || w0 === 'buscar') { await update($, queryAt, () => arg); redrawNow($); return { text: arg ? `Busca: ${arg}` : 'Busca limpa.' } }
+    if (w0 === 'open' || w0 === 'detalhe') { await update($, selectedAt, () => arg); await update($, attachAt, () => ''); redrawNow($); return { text: arg ? `Detalhe: ${arg}` : 'Detalhe fechado.' } }
     if (w0 === 'sort' || w0 === 'ordenar') {
       // no or unknown value cycles, like the o hotkey
       const m = ['time', 'state', 'name'].includes(arg) ? arg : applyAction(await readUi($), 'sort').state.sort
-      await update($, sortAt, () => m); redraw($); return { text: `Ordem: ${m}.` }
+      await update($, sortAt, () => m); redrawNow($); return { text: `Ordem: ${m}.` }
     }
-    if (w0 === 'filter' || w0 === 'filtro') { const m = arg === 'failed' || arg === 'falhas' ? 'failed' : 'all'; await update($, filterAt, () => m); redraw($); return { text: `Filtro: ${m}.` } }
+    if (w0 === 'filter' || w0 === 'filtro') { const m = arg === 'failed' || arg === 'falhas' ? 'failed' : 'all'; await update($, filterAt, () => m); redrawNow($); return { text: `Filtro: ${m}.` } }
     if (w0 === 'width' || w0 === 'largura') { const n = Math.max(0, Math.min(300, parseInt(arg, 10) || 0)); await update($, colsAt, () => n); if (await read($, isOpen)) await openSized($); return { text: n ? `Largura pedida: ${n} colunas (o terminal limita a 45%).` : 'Largura automatica (80).' } }
     const sub = parseSub(e.args)
     if (sub === 'help') return { text: HELP }
@@ -699,6 +723,12 @@ export const register: Register = on => {
   on('ui.scroll', { requestId: PANE }, async ($, e) => {
     if (e.by === 0 || (await readUi($)).searching) return {}
     const a = e.by > 0 ? 'scrollDown' : 'scrollUp'
+    if (!(await read($, selectedAt))) {
+      const to = wheelTo(Number(await read($, scrollAt)) || 0, e.by)
+      await update($, scrollAt, () => to)
+      redrawNow($)
+      return {}
+    }
     for (let i = 0; i < Math.min(Math.abs(e.by), 5); i++) await dispatch($, a) // shortcut: ticks that crowd in flight sum into by; capped at 5 steps
     return {}
   })

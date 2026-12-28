@@ -1,8 +1,8 @@
 import { test, expect } from 'claude-code/testing'
 import { ctxLevel, ctxPct, ctxText, ctxTokensOf, ctxWarnings } from './context'
 import { syncAgents } from './sync'
-import { limitsRawOf, usageLimits } from './run-model'
-import { renderCompact, statusText, detectCaps } from './compact'
+import { dropGone, limitsRawOf, usageLimits } from './run-model'
+import { renderCompact, statusText, detectCaps, scrollInfo, wheelTo } from './compact'
 import { lineText, lineWidth, strWidth, takeWidth } from './monitor'
 import { slim, SAVED_STEPS } from './office'
 
@@ -41,6 +41,32 @@ test('sync: facts older than a stop, or read right after it, never revive the ag
   expect(syncAgents(ended(100), [fact({ status: 'waiting' })], now, now - 200)[0]!.status).toBe('done')
   expect(syncAgents(ended(500), [fact()], now)[0]!.status).toBe('done')
   expect(syncAgents(ended(500), [fact({ status: 'waiting' })], now)[0]!.status).toBe('working')
+})
+test('sync: ended with a background shell left behind is over; with a child at work it is not', () => {
+  const left = fact({ status: 'waiting', taskStatus: 'completed' })
+  expect(syncAgents([agent()], [left], now)[0]!.status).toBe('done')
+  const over = [agent({ status: 'done', endedAt: now - 9000 })]
+  expect(syncAgents(over, [left], now)).toBe(over)
+  expect(syncAgents(over, [left, fact({ id: 'k', parentId: 'a1' })], now)[0]!.status).toBe('working')
+  expect(syncAgents([], [left, fact({ id: 'k', parentId: 'a1', status: 'idle', taskStatus: 'completed' })], now)).toEqual([])
+})
+test('dropGone: ended agents leave the list 30 s later, a parent stays while a child is on screen', () => {
+  const end = { status: 'done', endedAt: now - 31_000 }
+  expect(dropGone([agent(end), agent({ id: 't2', agentId: 'a2' })], now).map(a => a.id)).toEqual(['t2'])
+  const tree = [agent(end), agent({ id: 't2', agentId: 'a2', parentAgentId: 'a1' })]
+  expect(dropGone(tree, now)).toBe(tree)
+  const read = [agent(end)]
+  expect(dropGone(read, now, undefined, 't1')).toBe(read) // its detail is open
+  const fresh = [agent({ status: 'done', endedAt: now - 1000 })]
+  expect(dropGone(fresh, now)).toBe(fresh)
+})
+test('wheel: one event moves one card row; lists move 3 lines a tick; both stay in range', () => {
+  const kept = { ...scrollInfo }
+  Object.assign(scrollInfo, { max: 20, units: [0, 8, 16, 20] })
+  expect([wheelTo(0, 1), wheelTo(8, 1), wheelTo(8, -1), wheelTo(20, 5), wheelTo(0, -5), wheelTo(0, 5)]).toEqual([8, 16, 0, 20, 0, 16])
+  Object.assign(scrollInfo, { max: 20, units: [] })
+  expect([wheelTo(0, 1), wheelTo(19, 2), wheelTo(2, -1)]).toEqual([3, 20, 0])
+  Object.assign(scrollInfo, kept)
 })
 test('warnings name six sessions at most', () => {
   expect(ctxWarnings(Array.from({ length: 9 }, (_, i) => ({ name: `n${i}`, pct: 90 })))[0]!.text).toContain('n5 90% · +3')

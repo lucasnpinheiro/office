@@ -75,3 +75,13 @@ test('wheel ticks are ignored while a search is being typed', async ($, on) => {
   await wheel($, 5)
   expect(scrolledUp(await shot($))).toBe(false)
 })
+
+test('the pane being measured does not reset the scroll', async ($, on) => {
+  await seed($, on, 'map')
+  await shot($)
+  await wheel($, 1)
+  expect(scrolledUp(await shot($))).toBe(true)
+  await $.command.run({ command: 'office', args: 'width 100' } as any) // opens again, so it measures
+  await wheel($, 1)
+  expect(await shot($)).toContain('↑ mais 3/')
+})

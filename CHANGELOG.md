@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.47 (agent-office, ended agents dropped; mouse wheel)
+
+- Change: an ended agent is removed from memory and counters when its card leaves the screen (30 s after the end, 2 min for a failure), unless a visible child hangs from it. Its tokens stay in the session total.
+- Fix: an ended agent that left a background shell read `waiting` and was counted as running (96 shown, about 12 real).
+- Fix: the mouse wheel. Measuring the pane reset the scroll range every 2 s, and a step was shorter than a card row, so nothing moved.
+- Fix: keys, clicks and the wheel redraw at once instead of waiting for the animation's pace.
+
 ## 0.28.46 (agent-office, blank pane and frozen terminal; context use per session)
 
 - Fix: with many agents the pane went blank and the terminal froze (engine at 100% CPU). Two causes: every tool call of every agent rewrote the whole shared agent list, and concurrent writes conflicted; and `strWidth` ran `Intl.Segmenter` on every string (~800 ms per map draw with 40 agents, asked 6 times a second). The list now lives in memory with a grouped save, draws are spaced by their own cost, and plain text skips the segmenter.
